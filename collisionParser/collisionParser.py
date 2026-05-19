@@ -17,7 +17,7 @@ def main():
   #Only save recoils with energies in this range. In general you should start your TRIM run at least a few hundred keV
   #above the max range to allow for 'burn in'
   energyRange_eV = [1,300e3] 
-  #[3.7e7,9e6] #for alphas from decay chains
+  #energyRange_eV = [3.7e7,9e6] #for alphas from decay chains
   #[71e3,73e3] #for 72 keV 234Th
 
   #We impose artificial limits in the number of recoils we store within given energy ranges. This keeps us from
