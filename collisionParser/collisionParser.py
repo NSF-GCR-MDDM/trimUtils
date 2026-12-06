@@ -27,7 +27,7 @@ def main():
 
   #RAM/CPU settings
   nCores = 8
-  maxCascadesToHold = 1e6 #, only relevant in 'full' mode. 1e6 cascades ~5GB peak RAM usage
+  maxCascadesToHold = 2e7 #, only relevant in 'full' mode. 1e6 cascades ~5GB peak RAM usage
 
   monoMode=False #For not doing the fancy downstream ion track generation, i.e. pure mono output
 
