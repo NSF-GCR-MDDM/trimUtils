@@ -21,15 +21,17 @@ args = parser.parse_args()
 
 inpFilename = args.config
 input_data = trimUtils.parseConfig(inpFilename)
-trimUtils.checkTrimArgs(input_data)
-materials_dict = trimUtils.createMaterialsDict()
-trimUtils.checkMaterialsDict(input_data,materials_dict)
-mass_dict = trimUtils.createMassDict(input_data["massFile"])
-trimUtils.checkMassDict(input_data,mass_dict)
 input_data["runMode"] = args.runMode
 input_data["ionSymbol"] = args.ionSymbol
 input_data["energy_keV"] = args.energy_keV
 input_data["nps"] = args.nps
+trimUtils.checkTrimArgs(input_data)
+
+materials_dict = trimUtils.createMaterialsDict()
+trimUtils.checkMaterialsDict(input_data,materials_dict)
+
+mass_dict = trimUtils.createMassDict(input_data["massFile"])
+trimUtils.checkMassDict(input_data,mass_dict)
 
 target_name = input_data["material"]
 ion_name = input_data["ionSymbol"]
