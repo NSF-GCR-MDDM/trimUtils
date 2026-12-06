@@ -40,7 +40,7 @@ def parseConfig(inpFileName):
   return data
 
 def checkTrimArgs(data,mass_dict,materials_dict):
-  required_keys = ["material","ionSymbol","runMode","calcMode","nps","energy_keV","outputPath","SRIM_TEMP_FOLDER","SRIM_FOLDER"]
+  required_keys = ["material","calcMode","outputPath","SRIM_TEMP_FOLDER","SRIM_FOLDER"]
   #Check all top level keys are there
   for key in required_keys:
     if key not in data:

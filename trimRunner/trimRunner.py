@@ -8,14 +8,19 @@ import tarfile
 import trimUtils
 import sys
 
-if len(sys.argv) < 2:
-  print("Error! Pass in config!\n")
+if len(sys.argv) < 6:
+  print("Error! Usage is: python trimRunner.py <config> <runMode> <ionSymbol> <energy_keV> <nps>\n")
   sys.exit()
 
 inpFilename = sys.argv[1]
 mass_dict = trimUtils.createMassDict("mass_1.mas20.txt")
 materials_dict = trimUtils.createMaterialsDict()
 input_data = trimUtils.parseConfig(inpFilename)
+#runMode, ion, energy and nps come from the command line so one config covers every run
+input_data["runMode"] = sys.argv[2]
+input_data["ionSymbol"] = sys.argv[3]
+input_data["energy_keV"] = float(sys.argv[4])
+input_data["nps"] = int(sys.argv[5])
 trimUtils.checkTrimArgs(input_data,mass_dict,materials_dict)
 
 target_name = input_data["material"]
