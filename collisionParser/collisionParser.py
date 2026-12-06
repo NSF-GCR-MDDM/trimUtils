@@ -7,10 +7,9 @@ import os
 import array
 import h5py
 import parserUtils
-import collections
 import time
 
-#Usage: python3 <input filename> <output filename>
+#Usage: python3 <input filename> <output filename> <mode='fast' or 'full'>
 
 def main():
   ################
@@ -28,8 +27,7 @@ def main():
 
   #RAM/CPU settings
   nCores = 8
-  blockSize_bytes = 64*1024*1024 #Decompressed text handed to each worker per block
-  maxBlocksInFlight = 2*nCores #Blocks read ahead of writing, this bounds RAM usage
+  maxCascadesToHold = 1e6 #, only relevant in 'full' mode. 1e6 cascades ~5GB peak RAM usage
 
   monoMode=False #For not doing the fancy downstream ion track generation, i.e. pure mono output
 
@@ -72,13 +70,6 @@ def main():
   ##DETERMINE FAST OR FULL MODE##
   ###############################
   mode = parserUtils.getMode(inpFile)
-
-  #Reopen in binary for block reading. Header info above is read as text
-  inpFile.close()
-  if inpFileName.endswith(".gz"):
-    inpFile = gzip.open(inpFileName, "rb")
-  else:
-    inpFile = open(inpFileName, "rb")
 
   ######################################################
   ##DETERMINE MAX ENTRIES TO BE WRITTEN TO OUTPUT FILE##
@@ -153,37 +144,69 @@ def main():
 
   #######################################
   ##PARSE, PROCESS, AND WRITE IN CHUNKS##
-  #######################################  
+  #######################################
   startTime = time.time()
+
+  #Pass 1: choose which entries to save, spread at random across all throws in the file
+  if not monoMode:
+    print("Selecting entries")
+    selected = parserUtils.selectEntries(inpFile,mode,initialEnergy_eV,bin_edges,maxEntriesPerBin)
+
+  nCascadesInBuffer = 0
   nThrowsProcessed = 0
   nEventsWritten = 0
-  blocks = parserUtils.read_throw_blocks(inpFile,blockSize_bytes)
-  pending = collections.deque() #Submitted blocks, oldest first
+  throwBuffer = []
   EOF = False
-  with mp.Pool(processes=nCores) as pool:
-    while not EOF or pending:
-      #Submit blocks until we hit the in-flight cap or run out of file
-      while not EOF and len(pending) < maxBlocksInFlight:
-        block = next(blocks, None)
-        if block is None:
-          EOF = True
-        else:
-          pending.append(pool.apply_async(parserUtils.processBlock, ((block,mode,initialEnergy_eV,monoMode),)))
+  while not EOF:
+    #Read one throw
+    if mode=="full":
+      primary_steps_arr,cascades_arr,EOF = parserUtils.read_throw_from_csv(inpFile)
+    else:
+      primary_steps_arr,cascades_arr,EOF = parserUtils.read_throw_from_csv_fast(inpFile)
+   
+    nThrowsProcessed+=1
+    if nThrowsProcessed%500==0:
+      print(f"Processed {nThrowsProcessed} throws")
 
-      #Write the oldest block, so bins still fill in throw order
-      if pending:
-        events, nThrows = pending.popleft().get()
-        nThrowsProcessed += nThrows
-        print(f"Processed {nThrowsProcessed} throws")
+    #Check if primary_steps_arr is empty, break
+    if not primary_steps_arr.shape[0]==0:
+      if monoMode:
+        #Add event to our buffer of events to process
+        throwBuffer.append((primary_steps_arr,cascades_arr,initialEnergy_eV))
+        nCascadesInBuffer += cascades_arr.shape[0]
+      else:
+        #Only buffer throws with at least one step chosen in pass 1, along with those steps
+        ionNum = int(primary_steps_arr["ionNum"][0])
+        if ionNum in selected:
+          throwBuffer.append((primary_steps_arr,cascades_arr,initialEnergy_eV,selected[ionNum]))
+          nCascadesInBuffer += cascades_arr.shape[0]
 
-        if outputFileType=="root":
-          parserUtils.fillTree(tree,branches,events,bin_edges,counts_per_bin,maxEntriesPerBin)
+
+    #If we reached the threshold of events to process, process them
+    if nCascadesInBuffer >= maxCascadesToHold or EOF:
+      with mp.Pool(processes=nCores) as pool:
+        if monoMode:
+          primaries_results = [parserUtils.formOneEvent(t) for t in throwBuffer]
         else:
-          nEventsWritten = parserUtils.fillh5(branches,events,bin_edges,counts_per_bin,maxEntriesPerBin,nEventsWritten)
+          #Bins already full before this chunk, so workers skip building entries that would be discarded
+          primaries_results = tqdm.tqdm(pool.map(parserUtils.processThrow,throwBuffer,chunksize=10))
+
+      #Write output
+      if outputFileType=="root":
+        for res in primaries_results:
+          parserUtils.fillTree(tree,branches,res,bin_edges,counts_per_bin,maxEntriesPerBin)
+      else:
+        for res in primaries_results:
+          nEventsWritten = parserUtils.fillh5(branches,res,bin_edges,counts_per_bin,maxEntriesPerBin,nEventsWritten) 
+
+      #Clear buffers
+      nCascadesInBuffer=0
+      throwBuffer.clear()
       
   runTime_sec = time.time() - startTime
   print(f"Parsing took {runTime_sec:.1f} seconds for {nThrowsProcessed} throws, with a rate of {nThrowsProcessed/runTime_sec:.3g} throws/sec")
   print(f"Output contains {int(np.sum(counts_per_bin))} out of max of {int(nBins*maxEntriesPerBin)} events\n")
+
   inpFile.close()
 
   if outputFileType=="root":

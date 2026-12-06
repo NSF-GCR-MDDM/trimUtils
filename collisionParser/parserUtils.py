@@ -56,34 +56,6 @@ class Event(NamedTuple):
   pka_ys_nm: np.ndarray
   pka_zs_nm: np.ndarray
 
-
-#Read the decompressed TRIM output in large byte blocks, cut so each block holds only whole throws
-#A throw ends on its "For Ion" line. Anything after the last one is carried into the next block
-def read_throw_blocks(inpFile,blockSize_bytes):
-  remainder = b""
-  while True:
-    data = inpFile.read(blockSize_bytes)
-    #EOF, yield whatever is left (header-only or trailing text, which the throw parsers skip)
-    if not data:
-      if remainder:
-        yield remainder
-      return
-    buffer = remainder + data
-
-    #Find the last end-of-throw line in the buffer. If there isn't a complete one yet, keep reading
-    lastForIon = buffer.rfind(b"For Ion")
-    if lastForIon < 0:
-      remainder = buffer
-      continue
-    lineEnd = buffer.find(b"\n", lastForIon)
-    if lineEnd < 0:
-      remainder = buffer
-      continue
-
-    #Yield through the end of that line, carry the rest
-    yield buffer[:lineEnd+1]
-    remainder = buffer[lineEnd+1:]
-
 def read_throw_from_csv(inpFile):
   cascadeNum=0
   lookingForRecoils=False
@@ -200,9 +172,67 @@ def read_throw_from_csv_fast(inpFile):
          float(lineParts[8])
       ))
 
-def processThrow(args):
 
-  primary_steps_arr, cascades_arr, initialEnergy_eV = args
+#Pass 1: walk the whole file and choose which (throw, step) entries to save. Each step's start energy puts it in a bin;
+#a throw offers at most one step per bin. Each bin then keeps maxEntriesPerBin candidates chosen uniformly at random
+#from all throws in the file. Returns {ionNum: [selected step indices]}, and rewinds the file for pass 2
+def selectEntries(inpFile,mode,initialEnergy_eV,bin_edges,maxEntriesPerBin):
+  nBins = len(bin_edges) - 1
+  cand_ionNums, cand_steps, cand_bins = [], [], []
+
+  EOF = False
+  while not EOF:
+    if mode=="full":
+      primary_steps_arr,cascades_arr,EOF = read_throw_from_csv(inpFile)
+    else:
+      primary_steps_arr,cascades_arr,EOF = read_throw_from_csv_fast(inpFile)
+    #Skip empty throws, and throws with no vacancies at all
+    if primary_steps_arr.shape[0]==0 or cascades_arr.shape[0]==0:
+      continue
+
+    #Start energy of each step, same as in processThrow
+    primaries_energy_eV = primary_steps_arr["energy_eV"]
+    primaries_recoilEnergy_eV = primary_steps_arr["recoilEnergy_eV"]
+    startEnergies_eV = np.empty_like(primaries_energy_eV)
+    startEnergies_eV[0] = float(initialEnergy_eV)
+    if startEnergies_eV.size > 1:
+      startEnergies_eV[1:] = primaries_energy_eV[:-1] - primaries_recoilEnergy_eV[:-1]
+
+    #Only steps with at least one vacancy downstream can make an entry (the np.any(mask) check in processThrow)
+    lastStep = cascades_arr["cascadeNum"].max() - 1
+    bins = np.searchsorted(bin_edges, startEnergies_eV[:lastStep+1], side="right") - 1
+
+    #At most one step per bin from this throw, the first one that lands there
+    ionNum = int(primary_steps_arr["ionNum"][0])
+    used_bins = set()
+    for i,b in enumerate(bins):
+      if b < 0 or b >= nBins:
+        continue
+      if b in used_bins:
+        continue
+      used_bins.add(b)
+      cand_ionNums.append(ionNum)
+      cand_steps.append(i)
+      cand_bins.append(b)
+
+  #For each bin, keep maxEntriesPerBin candidates at random: give every candidate a random key, sort by bin
+  #then key, and take the first maxEntriesPerBin of each bin
+  cand_bins = np.array(cand_bins)
+  keys = np.random.random(len(cand_bins))
+  order = np.lexsort((keys, cand_bins))
+  sorted_bins = cand_bins[order]
+  selected = {}
+  for b in range(nBins):
+    start = np.searchsorted(sorted_bins, b, side="left")
+    end = np.searchsorted(sorted_bins, b, side="right")
+    for idx in order[start:min(end, start+maxEntriesPerBin)]:
+      selected.setdefault(cand_ionNums[idx], []).append(cand_steps[idx])
+
+  inpFile.seek(0)
+  return selected
+
+def processThrow(args):
+  primary_steps_arr, cascades_arr, initialEnergy_eV, selected_steps = args
   outputEvents = []
 
   #Get primary steps
@@ -264,9 +294,8 @@ def processThrow(args):
   if primaries_startEnergy_eV.size > 1:
     primaries_startEnergy_eV[1:] = primaries_energy_eV[:-1] - primaries_recoilEnergy_eV[:-1]
 
-  #Now step through primaries. Check if we should process it (ie is the bin already full we skip, or if the primary energy is
-  #outside of our bin edges, skip). 
-  for i in range(0,primary_steps_arr.shape[0]):
+  #Only build the steps chosen in selectEntries
+  for i in selected_steps:
     #Get all downstream cascades from this recoil. If there are none, skip it
     mask = (cascade_nums >= (i + 1))
     if not np.any(mask):
@@ -324,35 +353,6 @@ def processThrow(args):
   
     
   return outputEvents
-
-#Parse every throw in one block from read_throw_blocks and form its library events. Runs in a worker process
-#Returns the events in throw order, and the number of throws parsed
-def processBlock(args):
-  block, mode, initialEnergy_eV, monoMode = args
-
-  #Decode the same way the text-mode reader did, and wrap so the existing line parsers can read it
-  blockFile = io.StringIO(block.decode("utf-8", errors="replace"))
-
-  events = []
-  nThrows = 0
-  EOF = False
-  while not EOF:
-    if mode=="full":
-      primary_steps_arr,cascades_arr,EOF = read_throw_from_csv(blockFile)
-    else:
-      primary_steps_arr,cascades_arr,EOF = read_throw_from_csv_fast(blockFile)
-
-    #Skip empty throws (and the EOF return)
-    if primary_steps_arr.shape[0]==0:
-      continue
-    nThrows+=1
-
-    if monoMode:
-      events.extend(formOneEvent((primary_steps_arr,cascades_arr,initialEnergy_eV)))
-    else:
-      events.extend(processThrow((primary_steps_arr,cascades_arr,initialEnergy_eV)))
-
-  return events, nThrows
 
 def formOneEvent(args):
   primary_steps_arr, cascades_arr, initialEnergy_eV = args
