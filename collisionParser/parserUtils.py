@@ -56,6 +56,34 @@ class Event(NamedTuple):
   pka_ys_nm: np.ndarray
   pka_zs_nm: np.ndarray
 
+
+#Read the decompressed TRIM output in large byte blocks, cut so each block holds only whole throws
+#A throw ends on its "For Ion" line. Anything after the last one is carried into the next block
+def read_throw_blocks(inpFile,blockSize_bytes):
+  remainder = b""
+  while True:
+    data = inpFile.read(blockSize_bytes)
+    #EOF, yield whatever is left (header-only or trailing text, which the throw parsers skip)
+    if not data:
+      if remainder:
+        yield remainder
+      return
+    buffer = remainder + data
+
+    #Find the last end-of-throw line in the buffer. If there isn't a complete one yet, keep reading
+    lastForIon = buffer.rfind(b"For Ion")
+    if lastForIon < 0:
+      remainder = buffer
+      continue
+    lineEnd = buffer.find(b"\n", lastForIon)
+    if lineEnd < 0:
+      remainder = buffer
+      continue
+
+    #Yield through the end of that line, carry the rest
+    yield buffer[:lineEnd+1]
+    remainder = buffer[lineEnd+1:]
+
 def read_throw_from_csv(inpFile):
   cascadeNum=0
   lookingForRecoils=False
@@ -296,6 +324,35 @@ def processThrow(args):
   
     
   return outputEvents
+
+#Parse every throw in one block from read_throw_blocks and form its library events. Runs in a worker process
+#Returns the events in throw order, and the number of throws parsed
+def processBlock(args):
+  block, mode, initialEnergy_eV, monoMode = args
+
+  #Decode the same way the text-mode reader did, and wrap so the existing line parsers can read it
+  blockFile = io.StringIO(block.decode("utf-8", errors="replace"))
+
+  events = []
+  nThrows = 0
+  EOF = False
+  while not EOF:
+    if mode=="full":
+      primary_steps_arr,cascades_arr,EOF = read_throw_from_csv(blockFile)
+    else:
+      primary_steps_arr,cascades_arr,EOF = read_throw_from_csv_fast(blockFile)
+
+    #Skip empty throws (and the EOF return)
+    if primary_steps_arr.shape[0]==0:
+      continue
+    nThrows+=1
+
+    if monoMode:
+      events.extend(formOneEvent((primary_steps_arr,cascades_arr,initialEnergy_eV)))
+    else:
+      events.extend(processThrow((primary_steps_arr,cascades_arr,initialEnergy_eV)))
+
+  return events, nThrows
 
 def formOneEvent(args):
   primary_steps_arr, cascades_arr, initialEnergy_eV = args
