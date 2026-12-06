@@ -601,9 +601,9 @@ def fillh5(dsets, events, bin_edges, counts_per_bin, maxEntriesPerBin, j):
   d_disZ[sl] = list(disZ)
   d_recoilE[sl] = list(recoilE)
   d_recoilNums[sl] = list(recoilNums)    
-  pkaE[i] = ev.pka_energies_eV
-  pka_xs[i] = ev.pka_xs_nm
-  pka_ys[i] = ev.pka_ys_nm
-  pka_zs[i] = ev.pka_zs_nm
+  d_pkaE[sl] = list(pkaE)
+  d_pka_xs[sl] = list(pka_xs)
+  d_pka_ys[sl] = list(pka_ys)
+  d_pka_zs[sl] = list(pka_zs)
 
   return j + n
