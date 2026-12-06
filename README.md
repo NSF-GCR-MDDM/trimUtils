@@ -12,13 +12,15 @@ Designed to efficiently generate reusable recoil-track libraries for downstream 
 trimRunner/
   trimRunner.py
   trimUtils.py
+  callTrimRunner.sh
   mass_1.mas20.txt
   config/
-    annotated.jsonc
+    default.jsonc
 
 collisionParser/
   collisionParser.py
   parserUtils.py
+  callCollisionParser.sh
 ```
 
 - `trimRunner` — Generates TRIM simulations
@@ -30,13 +32,15 @@ collisionParser/
 
 ## trimRunner.py
 
-Runs SRIM/TRIM in batch mode using a JSON config file.
+Runs SRIM/TRIM in batch mode using a JSON config file plus command line arguments.
 
 Each run:
 
+- Prints its run settings
 - Creates a temporary SRIM working directory
 - Writes `TRIM.in`
 - Executes `TRIM.exe`
+- Prints the run time and rate (nps/sec)
 - Compresses `COLLISON.txt`
 - Cleans up temporary files automatically
 
@@ -47,8 +51,26 @@ Each run:
 From inside `trimRunner/`:
 
 ```bash
-python trimRunner.py config/annotated.jsonc
+python trimRunner.py --config config/default.jsonc --runMode damage --ionSymbol 7Li --energy_keV 7000 --nps 1000
 ```
+
+All arguments have defaults and can be omitted:
+
+| Argument | Default | Description |
+|------|------|------------|
+| `--config` | `config/default.jsonc` | Config file |
+| `--runMode` | `damage` | `"damage"` for tracks or `"efficiency"` for vacancy-production efficiency |
+| `--ionSymbol` | `7Li` | e.g. 208Pb, 16O, etc. |
+| `--energy_keV` | `1000` | Ion energy (integer keV) |
+| `--nps` | `1000` | Number of primary ions |
+
+To run several ions in parallel, list one `trimRunner.py` call per line in `callTrimRunner.sh` and run:
+
+```bash
+sh callTrimRunner.sh
+```
+
+Each run's printouts are prefixed with its ion, e.g. `[7Li]`. To estimate run time, do a short run first (e.g. `--nps 100`) and scale by the printed rate.
 
 ## Required SRIM Setup
 
@@ -67,7 +89,7 @@ to:
 1
 ```
 
-This enables batch execution. Note that launching TRIM via the SRIM interface resets this to 1, so you will need to set it back to 0 before running this script if you have used the SRIM GUI.
+This enables batch execution. Note that launching TRIM via the SRIM interface resets this to 0, so you will need to set it back to 1 before running this script if you have used the SRIM GUI.
 
 ---
 
@@ -91,13 +113,13 @@ To add a new material, modify `createMaterialsDict()` in `trimUtils.py`.
 
 ## Config files
 
-An annotated example configuration file is provided:
+An example configuration file, with comments, is provided:
 
 ```
-trimRunner/config/annotated.jsonc
+trimRunner/config/default.jsonc
 ```
 
-This shows all required keys and expected structure.
+Comments use `//`.
 
 ---
 
@@ -108,14 +130,11 @@ Your config must include:
 | Key | Description |
 |------|------------|
 | `material` | Must exist in materials dictionary |
-| `ionSymbol` | e.g. 208Pb, 16O, etc. |
-| `runMode` | `"damage"` for tracks or `"efficiency" for vacancy-production efficiency |
-| `calcMode` | `"quick"` or `"full"` |
-| `nps` | Number of primary ions |
-| `energy_keV` | Ion energy |
+| `calcMode` | `"quick"` or `"full"` (`"fast"` is accepted as `"quick"`) |
 | `outputPath` | Directory to store output files|
 | `SRIM_TEMP_FOLDER` | Temporary working directory |
 | `SRIM_FOLDER` | Path to SRIM installation |
+| `massFile` | AME2020 mass table (`mass_1.mas20.txt`), path relative to where `trimRunner.py` is run |
 
 ---
 
@@ -149,7 +168,7 @@ python collisionParser.py <input.txt|.gz> <output.h5|.root>
 Example:
 
 ```bash
-python collisionParser.py LiF_16O_200keV.tar.gz tracks.h5
+python collisionParser.py LiF_7Li_7000keV.tar.gz tracks.h5
 ```
 
 ---
@@ -162,17 +181,18 @@ Parser now autodetects TRIM full damage cascades mode vs. fast mode.
 
 ## Artificial Energy Binning
 
-TRIM output is not energy-binned. The parser imposes artificial binning (restricting number of written events in specific energy regions) to  limit file size, and prevent low-energy recoils from dominating the output.
+TRIM output is not energy-binned. The parser imposes artificial binning (restricting number of written events in specific energy regions) to limit file size, and prevent low energy recoils from dominating the output.
 
 Key parameters (inside `collisionParser.py`):
 
-| Parameter | Example | Description |
+| Parameter | Current value | Description |
 |------------|--------------|-------------|
-| `energyRange_eV` | `[1, 300e3]` | Energy window (in eV) of recoils to retain |
-| `spacing` | `"linear"` | Energy bin spacing (`"linear"` or `"log"`) |
-| `nBins` | `100` | Number of artificial energy bins |
+| `energyRange_eV` | `[25, 6e6]` | Energy window (in eV) of recoils to retain |
+| `spacing` | `"log"` | Energy bin spacing (`"linear"` or `"log"`) |
+| `nBins` | `620` | Number of artificial energy bins |
+| `maxEntriesPerBin` | `100` | Maximum number of entries written per bin |
 | `nCores` | `8` | Number of cores to use for processing tracks |
-| `maxCascadesToHold` | `1000000` | only relevant in 'full' mode. 1e6 cascades ~5GB peak RAM usage |
+| `maxCascadesToHold` | `1e6` | only relevant in 'full' mode. 1e6 cascades ~5GB peak RAM usage |
 | `monoMode` | `False` | For not doing the downstream ion track generation, i.e. pure mono output|
 
 ---
@@ -181,19 +201,22 @@ Key parameters (inside `collisionParser.py`):
 
 Each stored event contains:
 
-- `ionEnergy_eV` - float
-- `pka_endpoint_x_nm` - float
-- `pka_endpoint_y_nm` - float
-- `pka_endpoint_z_nm` - float
-- `xs_nm` - vector of floats
+- `ionEnergy_eV` - float, energy of the PKA at the start of the entry
+- `xs_nm` - vector of floats, vacancy positions
 - `ys_nm` - vector of floats
 - `zs_nm` - vector of floats
 - `nVacs` - vector of floats
-- `displacedAtoms_Z` - int
-- `recoilEnergies_eV` - float
-- `recoilNums` - vector of ints (ordering of cascades for each incident ion)
+- `displacedAtoms_Z` - vector of ints
+- `recoilEnergies_eV` - vector of floats
+- `recoilNums` - vector of ints, for each vacancy the index of the PKA step whose cascade produced it
+- `pka_energies_eV` - vector of floats, PKA energy just prior to each collision
+- `pka_xs_nm` - vector of floats, PKA collision positions
+- `pka_ys_nm` - vector of floats
+- `pka_zs_nm` - vector of floats
 
-Coordinates are rotated so that the primary recoil direction aligns with +X.
+Row k of the `pka_*` vectors is the collision that started the cascade with `recoilNums == k`. To cut a track at a PKA energy E, find the first k with `pka_energies_eV[k] < E` and keep vacancies with `recoilNums < k`. The last row of `pka_*_nm` is the PKA endpoint.
+
+Coordinates are offset and rotated so that each entry's PKA starts at the origin heading along +X.
 
 ---
 
