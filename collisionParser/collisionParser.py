@@ -16,19 +16,17 @@ def main():
   ################
   #Only save recoils with energies in this range. In general you should start your TRIM run at least a few hundred keV
   #above the max range to allow for 'burn in'
-  energyRange_eV = [1,300e3] 
-  #energyRange_eV = [3.7e7,9e6] #for alphas from decay chains
-  #[71e3,73e3] #for 72 keV 234Th
+  energyRange_eV = [25,6e6]
 
   #We impose artificial limits in the number of recoils we store within given energy ranges. This keeps us from
   #being overwhelmed by low-energy recoils
   spacing = "log"
-  nBins = 600
-  maxEntriesPerBin = 2000
+  nBins = 620
+  maxEntriesPerBin = 100
 
   #RAM/CPU settings
   nCores = 8
-  maxCascadesToHold = 1000000 #, only relevant in 'full' mode. 1e6 cascades ~5GB peak RAM usage
+  maxCascadesToHold = 1e6 #, only relevant in 'full' mode. 1e6 cascades ~5GB peak RAM usage
 
   monoMode=False #For not doing the fancy downstream ion track generation, i.e. pure mono output
 
@@ -91,9 +89,6 @@ def main():
     tree = ROOT.TTree("trimTree","")
 
     ionEnergy_eV = array.array("f",[0.])
-    pka_endpoint_x = array.array("f",[0.])
-    pka_endpoint_y = array.array("f",[0.])
-    pka_endpoint_z = array.array("f",[0.])
     xs = ROOT.std.vector("float")()
     ys = ROOT.std.vector("float")()
     zs = ROOT.std.vector("float")()
@@ -101,11 +96,12 @@ def main():
     displacedZs = ROOT.std.vector("unsigned char")()
     recoilEnergies_eV = ROOT.std.vector("float")()
     recoilNums = ROOT.std.vector("short")()
+    pkaEnergies_eV = ROOT.std.vector("float")()
+    pka_xs = ROOT.std.vector("float")()
+    pka_ys = ROOT.std.vector("float")()
+    pka_zs = ROOT.std.vector("float")()
 
     tree.Branch("ionEnergy_eV", ionEnergy_eV, "ionEnergy_eV/F")
-    tree.Branch("pka_endpoint_x_nm", pka_endpoint_x, "pka_endpoint_x_nm/F")
-    tree.Branch("pka_endpoint_y_nm", pka_endpoint_y, "pka_endpoint_y_nm/F")
-    tree.Branch("pka_endpoint_z_nm", pka_endpoint_z, "pka_endpoint_z_nm/F")
     tree.Branch("recoilNums", recoilNums)
     tree.Branch("xs_nm", xs)
     tree.Branch("ys_nm", ys)
@@ -113,8 +109,12 @@ def main():
     tree.Branch("nVacs", nVacs)
     tree.Branch("displacedAtoms_Z", displacedZs)
     tree.Branch("recoilEnergies_eV", recoilEnergies_eV)
+    tree.Branch("pka_energies_eV", pkaEnergies_eV)
+    tree.Branch("pka_xs_nm", pka_xs)
+    tree.Branch("pka_ys_nm", pka_ys)
+    tree.Branch("pka_zs_nm", pka_zs)
 
-    branches = [ionEnergy_eV,pka_endpoint_x,pka_endpoint_y,pka_endpoint_z,xs,ys,zs,nVacs,displacedZs,recoilEnergies_eV,recoilNums]
+    branches = [ionEnergy_eV,xs,ys,zs,nVacs,displacedZs,recoilEnergies_eV,recoilNums,pkaEnergies_eV,pka_xs,pka_ys,pka_zs]
   else:
     maxEntries = nBins*maxEntriesPerBin
     outputFile = h5py.File(outputFileName, "w")
@@ -124,9 +124,6 @@ def main():
     dt_int16 = h5py.vlen_dtype(np.int16)
 
     d_ionE = outputFile.create_dataset("ionEnergy_eV", shape=(maxEntries,), maxshape=(maxEntries,), dtype=np.float32, chunks=True)
-    d_pka_endpoint_x = outputFile.create_dataset("pka_endpoint_x_nm", shape=(maxEntries,), maxshape=(maxEntries,), dtype=np.float32, chunks=True)
-    d_pka_endpoint_y = outputFile.create_dataset("pka_endpoint_y_nm", shape=(maxEntries,), maxshape=(maxEntries,), dtype=np.float32, chunks=True)
-    d_pka_endpoint_z = outputFile.create_dataset("pka_endpoint_z_nm", shape=(maxEntries,), maxshape=(maxEntries,), dtype=np.float32, chunks=True)
 
     d_xs = outputFile.create_dataset("xs_nm", shape=(maxEntries,), maxshape=(maxEntries,), dtype=dt_float, chunks=True)
     d_ys = outputFile.create_dataset("ys_nm", shape=(maxEntries,), maxshape=(maxEntries,), dtype=dt_float, chunks=True)
@@ -137,7 +134,12 @@ def main():
     d_recoilE = outputFile.create_dataset("recoilEnergies_eV", shape=(maxEntries,), maxshape=(maxEntries,), dtype=dt_float, chunks=True)
     d_recoilNums = outputFile.create_dataset("recoilNums", shape=(maxEntries,), maxshape=(maxEntries,), dtype=dt_int16, chunks=True)
 
-    branches = (d_ionE,d_pka_endpoint_x,d_pka_endpoint_y,d_pka_endpoint_z,d_xs, d_ys, d_zs, d_nv, d_disZ, d_recoilE, d_recoilNums)
+    d_pkaE = outputFile.create_dataset("pka_energies_eV", shape=(maxEntries,), maxshape=(maxEntries,), dtype=dt_float, chunks=True)
+    d_pka_xs = outputFile.create_dataset("pka_xs_nm", shape=(maxEntries,), maxshape=(maxEntries,), dtype=dt_float, chunks=True)
+    d_pka_ys = outputFile.create_dataset("pka_ys_nm", shape=(maxEntries,), maxshape=(maxEntries,), dtype=dt_float, chunks=True)
+    d_pka_zs = outputFile.create_dataset("pka_zs_nm", shape=(maxEntries,), maxshape=(maxEntries,), dtype=dt_float, chunks=True)
+
+    branches = (d_ionE,d_xs, d_ys, d_zs, d_nv, d_disZ, d_recoilE, d_recoilNums, d_pkaE, d_pka_xs, d_pka_ys, d_pka_zs)
 
   #######################################
   ##PARSE, PROCESS, AND WRITE IN CHUNKS##

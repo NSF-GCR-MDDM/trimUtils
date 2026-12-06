@@ -44,16 +44,17 @@ CASCADE_DTYPE = np.dtype([
 
 class Event(NamedTuple):
   energy_eV: np.float32
-  pka_endpoint_x: np.float32
-  pka_endpoint_y: np.float32
-  pka_endpoint_z: np.float32
   xs_nm: np.ndarray        
   ys_nm: np.ndarray         
   zs_nm: np.ndarray        
   nVacs: np.ndarray         
-  displacedAtoms_Z: np.ndarray  
+  displacedAtoms_Z: np.ndarray    
   recoilEnergies_eV: np.ndarray  
   recoilNums: np.ndarray 
+  pka_energies_eV: np.ndarray
+  pka_xs_nm: np.ndarray
+  pka_ys_nm: np.ndarray
+  pka_zs_nm: np.ndarray
 
 def read_throw_from_csv(inpFile):
   cascadeNum=0
@@ -253,12 +254,15 @@ def processThrow(args):
     #Rotate all the cascades so they correspond to the primary headed along the +X axis
     rotate_points_inplace(xs, ys, zs, R)
 
-    #Get the PKA endpoint - we reset each time because we are rotating in-place
-    pka_end_x = np.array([primaries_xs_nm[-1] - primaries_start_xs_nm[i]])
-    pka_end_y = np.array([primaries_ys_nm[-1] - primaries_start_ys_nm[i]])
-    pka_end_z = np.array([primaries_zs_nm[-1] - primaries_start_zs_nm[i]])
-    #Rotate the pka endpoint so it corresponds to the primaries heading down the +X axis
-    rotate_points_inplace(pka_end_x, pka_end_y, pka_end_z, R)
+    #Get the PKA collision positions from this step onward, offset and rotated the same as the cascades
+    #Row k is the collision that started the cascade with recoilNums==k
+    pka_xs = primaries_xs_nm[i:] - primaries_start_xs_nm[i]
+    pka_ys = primaries_ys_nm[i:] - primaries_start_ys_nm[i]
+    pka_zs = primaries_zs_nm[i:] - primaries_start_zs_nm[i]
+    rotate_points_inplace(pka_xs, pka_ys, pka_zs, R)
+
+    #Get the PKA energy just prior to each of those collisions
+    pka_energies = primaries_energy_eV[i:]
 
     #Get energies, nums
     recoil_energies = cascade_recoilEnergy_eV[mask]
@@ -277,17 +281,19 @@ def processThrow(args):
 
     outputEvents.append(Event(
       energy_eV=np.float32(primaries_startEnergy_eV[i]),
-      pka_endpoint_x=np.float32(pka_end_x[0]),
-      pka_endpoint_y=np.float32(pka_end_y[0]),
-      pka_endpoint_z=np.float32(pka_end_z[0]),
       xs_nm=xs,
       ys_nm=ys,
       zs_nm=zs,
       nVacs=recoil_nVacs,
-      displacedAtoms_Z=recoil_atoms,
+      displacedAtoms_Z=recoil_atoms,     
       recoilEnergies_eV=recoil_energies,
-      recoilNums=recoil_nums
+      recoilNums=recoil_nums,
+      pka_energies_eV=pka_energies.astype(np.float32, copy=False),
+      pka_xs_nm=pka_xs.astype(np.float32, copy=False),
+      pka_ys_nm=pka_ys.astype(np.float32, copy=False),
+      pka_zs_nm=pka_zs.astype(np.float32, copy=False)
     ))
+  
     
   return outputEvents
 
@@ -296,19 +302,20 @@ def formOneEvent(args):
 
   if primary_steps_arr.shape[0] == 0:
     return []
-
+  
   return [Event(
     energy_eV=np.float32(initialEnergy_eV),
-    pka_endpoint_x=np.float32(primary_steps_arr["x_nm"][-1]),
-    pka_endpoint_y=np.float32(primary_steps_arr["y_nm"][-1]),
-    pka_endpoint_z=np.float32(primary_steps_arr["z_nm"][-1]),
     xs_nm=cascades_arr["x_nm"].astype(np.float32, copy=False),
     ys_nm=cascades_arr["y_nm"].astype(np.float32, copy=False),
     zs_nm=cascades_arr["z_nm"].astype(np.float32, copy=False),
     nVacs=cascades_arr["nVacs"].astype(np.float32, copy=False),
     displacedAtoms_Z=cascades_arr["atom"].astype(np.uint8, copy=False),
-    recoilEnergies_eV=cascades_arr["recoilEnergy_eV"].astype(np.float32, copy=False),
-    recoilNums=np.arange(primary_steps_arr.shape[0], dtype=np.int16)
+    recoilEnergies_eV=cascades_arr["recoilEnergy_eV"].astype(np.float32, copy=False),   
+    recoilNums=(cascades_arr["cascadeNum"] - 1).astype(np.int16, copy=False),
+    pka_energies_eV=primary_steps_arr["energy_eV"].astype(np.float32, copy=False),
+    pka_xs_nm=primary_steps_arr["x_nm"].astype(np.float32, copy=False),
+    pka_ys_nm=primary_steps_arr["y_nm"].astype(np.float32, copy=False),
+    pka_zs_nm=primary_steps_arr["z_nm"].astype(np.float32, copy=False)
   )]
 
 def processFastThrow(primaries_df,initialEnergy_eV,minEnergy,maxEnergy):
@@ -477,8 +484,8 @@ def rotate_points_inplace(x, y, z, R):
     y[i] = R[1, 0]*xi + R[1, 1]*yi + R[1, 2]*zi
     z[i] = R[2, 0]*xi + R[2, 1]*yi + R[2, 2]*zi
 
-def fillTree(tree,branches,events,bin_edges,counts_per_bin,maxEntriesPerBin):
-  ionEnergy_eV, pka_end_x, pka_end_y, pka_end_z, xs, ys, zs, nVacs, displacedZs, recoilEnergies_eV, recoilNums = branches
+def fillTree(tree,branches,events,bin_edges,counts_per_bin,maxEntriesPerBin):  
+  ionEnergy_eV, xs, ys, zs, nVacs, displacedZs, recoilEnergies_eV, recoilNums, pkaEnergies_eV, pka_xs, pka_ys, pka_zs = branches
 
   def clear_vectors():
     xs.clear()
@@ -488,6 +495,10 @@ def fillTree(tree,branches,events,bin_edges,counts_per_bin,maxEntriesPerBin):
     displacedZs.clear()
     recoilEnergies_eV.clear()
     recoilNums.clear()
+    pkaEnergies_eV.clear()
+    pka_xs.clear()
+    pka_ys.clear()
+    pka_zs.clear()
 
   for ev in events:
     ionEnergy_eV[0] = float(ev.energy_eV)
@@ -498,10 +509,6 @@ def fillTree(tree,branches,events,bin_edges,counts_per_bin,maxEntriesPerBin):
     if counts_per_bin[bin_idx] >= maxEntriesPerBin:
       continue
 
-    pka_end_x[0] = float(ev.pka_endpoint_x)
-    pka_end_y[0] = float(ev.pka_endpoint_y)
-    pka_end_z[0] = float(ev.pka_endpoint_z)
-    
     clear_vectors()
 
     # positions
@@ -521,12 +528,20 @@ def fillTree(tree,branches,events,bin_edges,counts_per_bin,maxEntriesPerBin):
     for v in ev.recoilNums:
       recoilNums.push_back(int(v))
 
+    for v in ev.pka_energies_eV:
+      pkaEnergies_eV.push_back(float(v))
+    for v in ev.pka_xs_nm:
+      pka_xs.push_back(float(v))
+    for v in ev.pka_ys_nm:
+      pka_ys.push_back(float(v))
+    for v in ev.pka_zs_nm:
+      pka_zs.push_back(float(v))
     counts_per_bin[bin_idx]+=1
 
     tree.Fill()
 
 def fillh5(dsets, events, bin_edges, counts_per_bin, maxEntriesPerBin, j):
-  d_ionE, d_pka_end_x, d_pka_end_y, d_pka_end_z, d_xs, d_ys, d_zs, d_nv, d_disZ, d_recoilE, d_recoilNums = dsets
+  d_ionE, d_xs, d_ys, d_zs, d_nv, d_disZ, d_recoilE, d_recoilNums, d_pkaE, d_pka_xs, d_pka_ys, d_pka_zs = dsets
 
   kept = []
   for ev in events:
@@ -545,9 +560,6 @@ def fillh5(dsets, events, bin_edges, counts_per_bin, maxEntriesPerBin, j):
 
   # scalars
   ionE = np.empty(n, dtype=np.float32)
-  pka_x = np.empty(n, dtype=np.float32)
-  pka_y = np.empty(n, dtype=np.float32)
-  pka_z = np.empty(n, dtype=np.float32)
 
   # vlen: build object arrays of ndarrays
   xs = np.empty(n, dtype=object)
@@ -558,11 +570,13 @@ def fillh5(dsets, events, bin_edges, counts_per_bin, maxEntriesPerBin, j):
   recoilE = np.empty(n, dtype=object)
   recoilNums = np.empty(n, dtype=object)
 
+  pkaE = np.empty(n, dtype=object)
+  pka_xs = np.empty(n, dtype=object)
+  pka_ys = np.empty(n, dtype=object)
+  pka_zs = np.empty(n, dtype=object)
+
   for i, ev in enumerate(kept):
     ionE[i] = ev.energy_eV
-    pka_x[i] = ev.pka_endpoint_x
-    pka_y[i] = ev.pka_endpoint_y
-    pka_z[i] = ev.pka_endpoint_z
 
     xs[i] = ev.xs_nm
     ys[i] = ev.ys_nm
@@ -572,11 +586,13 @@ def fillh5(dsets, events, bin_edges, counts_per_bin, maxEntriesPerBin, j):
     recoilE[i] = ev.recoilEnergies_eV
     recoilNums[i] = ev.recoilNums
 
+    pkaE[i] = ev.pka_energies_eV
+    pka_xs[i] = ev.pka_xs_nm
+    pka_ys[i] = ev.pka_ys_nm
+    pka_zs[i] = ev.pka_zs_nm
+
   sl = slice(j, j + n)
   d_ionE[sl] = ionE
-  d_pka_end_x[sl] = pka_x
-  d_pka_end_y[sl] = pka_y
-  d_pka_end_z[sl] = pka_z
 
   d_xs[sl] = list(xs)
   d_ys[sl] = list(ys)
@@ -584,6 +600,10 @@ def fillh5(dsets, events, bin_edges, counts_per_bin, maxEntriesPerBin, j):
   d_nv[sl] = list(nv)
   d_disZ[sl] = list(disZ)
   d_recoilE[sl] = list(recoilE)
-  d_recoilNums[sl] = list(recoilNums)
+  d_recoilNums[sl] = list(recoilNums)    
+  pkaE[i] = ev.pka_energies_eV
+  pka_xs[i] = ev.pka_xs_nm
+  pka_ys[i] = ev.pka_ys_nm
+  pka_zs[i] = ev.pka_zs_nm
 
   return j + n
