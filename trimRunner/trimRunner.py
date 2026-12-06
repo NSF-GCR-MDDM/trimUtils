@@ -21,14 +21,15 @@ args = parser.parse_args()
 
 inpFilename = args.config
 input_data = trimUtils.parseConfig(inpFilename)
-mass_dict = trimUtils.createMassDict(input_data["massFile"])
 materials_dict = trimUtils.createMaterialsDict()
+mass_dict = trimUtils.createMassDict(input_data["massFile"])
 input_data["runMode"] = args.runMode
 input_data["ionSymbol"] = args.ionSymbol
 input_data["energy_keV"] = args.energy_keV
 input_data["nps"] = args.nps
-
-trimUtils.checkTrimArgs(input_data,mass_dict,materials_dict)
+trimUtils.checkTrimArgs(input_data)
+trimUtils.checkMassDict(input_data,mass_dict)
+trimUtils.checkMaterialsDict(input_data,materials_dict)
 
 target_name = input_data["material"]
 ion_name = input_data["ionSymbol"]
@@ -36,8 +37,6 @@ outputFolder = input_data["outputPath"]
 runMode = input_data["runMode"]
 energy = input_data["energy_keV"]
 nps = input_data["nps"]
-SRIM_EXE_PATH= input_data["SRIM_FOLDER"]
-SRIM_TMP_PATH =input_data["SRIM_TEMP_FOLDER"]
 SRIM_EXE_PATH= input_data["SRIM_FOLDER"]
 SRIM_TMP_PATH =input_data["SRIM_TEMP_FOLDER"]
 

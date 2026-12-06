@@ -39,26 +39,13 @@ def parseConfig(inpFileName):
   data = json.loads(text)
   return data
 
-def checkTrimArgs(data,mass_dict,materials_dict):
+def checkTrimArgs(data):
   required_keys = ["material","calcMode","outputPath","SRIM_TEMP_FOLDER","SRIM_FOLDER","massFile"]
   #Check all top level keys are there
   for key in required_keys:
     if key not in data:
       print(f"Error! Config missing required key: '{key}'")
       sys.exit()
-
-  #Check material is valid
-  if not data["material"] in materials_dict:
-    print(f"Error! Material {data['material']} not supplied in materials_dict!")
-    print("Choices are:")
-    for key in materials_dict.keys():
-      print(f"\t{key}")
-    sys.exit()
-  
-  #Check ion is valid
-  if not data["ionSymbol"] in mass_dict:
-    print(f"Error! Ion {data['ionSymbol']} not valid!")
-    sys.exit()
 
   #Check calc mode is valid
   if not data["calcMode"] in ["quick","full","fast"]:
@@ -82,6 +69,21 @@ def checkTrimArgs(data,mass_dict,materials_dict):
   #Create output path if needed
   outdir = data["outputPath"]
   os.makedirs(outdir, exist_ok=True)
+
+def checkMaterialsDict(data,materials_dict):
+    #Check material is valid
+  if not data["material"] in materials_dict:
+    print(f"Error! Material {data['material']} not supplied in materials_dict!")
+    print("Choices are:")
+    for key in materials_dict.keys():
+      print(f"\t{key}")
+    sys.exit()
+  
+def checkMassDict(data,mass_dict):
+  #Check ion is valid
+  if not data["ionSymbol"] in mass_dict:
+    print(f"Error! Ion {data['ionSymbol']} not valid!")
+    sys.exit()
 
 def makeTrimInputString(data,mass_dict,material_dict):
   calcMode_str = data["calcMode"]
