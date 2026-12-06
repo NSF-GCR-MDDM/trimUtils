@@ -1,0 +1,8 @@
+{
+    "material":"LiF", //Must exist in trimUtils.py, define in "createMaterialsDict():
+    "SRIM_FOLDER": "C:/Users/Sam/Desktop/SRIM_exe", //Folder where SRIM is stored
+    "SRIM_TEMP_FOLDER":"C:/Users/Sam/Desktop/SRIM_tmp", //Temp folder to duplicate SRIM folder to for running multiple instances at once
+    "outputPath":"C:/Users/Sam/Documents/code/trimRunner/data/LiF_full/txt/", //Location to store output files
+    "calcMode":"full", //"full" or "fast",
+    "massFile": "mass_1.mas20.txt" //AME2020 mass table, path relative to where trimRunner.py is run
+}

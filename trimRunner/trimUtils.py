@@ -34,13 +34,13 @@ def createMassDict(massFile="mass_1.mas20.txt"):
 def parseConfig(inpFileName):
   with open(inpFileName, "r") as f:
     lines = f.readlines()
-  lines = [line.split("#", 1)[0] for line in lines]  # drop inline comments
+  lines = [line.split("//", 1)[0] for line in lines]  # drop inline comments
   text = "".join(lines)
   data = json.loads(text)
   return data
 
 def checkTrimArgs(data,mass_dict,materials_dict):
-  required_keys = ["material","calcMode","outputPath","SRIM_TEMP_FOLDER","SRIM_FOLDER"]
+  required_keys = ["material","calcMode","outputPath","SRIM_TEMP_FOLDER","SRIM_FOLDER","massFile"]
   #Check all top level keys are there
   for key in required_keys:
     if key not in data:
@@ -72,6 +72,11 @@ def checkTrimArgs(data,mass_dict,materials_dict):
   if not data["runMode"] in ["damage","efficiency"]:
     print(f"Error! runMode {data['runMode']} not valid!")
     print(f"Valid choices are: {['damage','efficiency']}")
+    sys.exit()
+
+  #Check mass file
+  if not os.path.exists(data["massFile"]):
+    print(f"Error! massFile {data['massFile']} not found")
     sys.exit()
 
   #Create output path if needed

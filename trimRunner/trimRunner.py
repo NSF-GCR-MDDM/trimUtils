@@ -7,20 +7,27 @@ import gzip
 import tarfile
 import trimUtils
 import sys
+import argparse
+import time
 
-if len(sys.argv) < 6:
-  print("Error! Usage is: python trimRunner.py <config> <runMode> <ionSymbol> <energy_keV> <nps>\n")
-  sys.exit()
-
-inpFilename = sys.argv[1]
-mass_dict = trimUtils.createMassDict("mass_1.mas20.txt")
-materials_dict = trimUtils.createMaterialsDict()
-input_data = trimUtils.parseConfig(inpFilename)
 #runMode, ion, energy and nps come from the command line so one config covers every run
-input_data["runMode"] = sys.argv[2]
-input_data["ionSymbol"] = sys.argv[3]
-input_data["energy_keV"] = float(sys.argv[4])
-input_data["nps"] = int(sys.argv[5])
+parser = argparse.ArgumentParser()
+parser.add_argument("--config", default="config/default.jsonc", help="Config file")
+parser.add_argument("--runMode", default="damage", help="'damage' for tracks, 'efficiency' for efficiency curves")
+parser.add_argument("--ionSymbol", default="7Li", help="e.g. 7Li, 19F, 208Pb")
+parser.add_argument("--energy_keV", type=int, default=1000, help="Starting ion energy (keV)")
+parser.add_argument("--nps", type=int, default=1000, help="Number of ions to throw")
+args = parser.parse_args()
+
+inpFilename = args.config
+input_data = trimUtils.parseConfig(inpFilename)
+mass_dict = trimUtils.createMassDict(input_data["massFile"])
+materials_dict = trimUtils.createMaterialsDict()
+input_data["runMode"] = args.runMode
+input_data["ionSymbol"] = args.ionSymbol
+input_data["energy_keV"] = args.energy_keV
+input_data["nps"] = args.nps
+
 trimUtils.checkTrimArgs(input_data,mass_dict,materials_dict)
 
 target_name = input_data["material"]
@@ -31,6 +38,18 @@ energy = input_data["energy_keV"]
 nps = input_data["nps"]
 SRIM_EXE_PATH= input_data["SRIM_FOLDER"]
 SRIM_TMP_PATH =input_data["SRIM_TEMP_FOLDER"]
+SRIM_EXE_PATH= input_data["SRIM_FOLDER"]
+SRIM_TMP_PATH =input_data["SRIM_TEMP_FOLDER"]
+
+#Print run settings as one string so parallel runs' settings don't interleave in the terminal
+print(f"[{ion_name}] Run settings:\n"
+      f"[{ion_name}]   config     = {inpFilename}\n"
+      f"[{ion_name}]   material   = {target_name}\n"
+      f"[{ion_name}]   runMode    = {runMode}\n"
+      f"[{ion_name}]   calcMode   = {input_data['calcMode']}\n"
+      f"[{ion_name}]   energy_keV = {energy}\n"
+      f"[{ion_name}]   nps        = {nps}\n"
+      f"[{ion_name}]   outputPath = {outputFolder}", flush=True)
 
 output_base_name = f"{target_name}_{ion_name}"
 
@@ -49,7 +68,10 @@ try:
       os.remove(tar_path)
 
     # Run SRIM return location of collison.txt [sic] 
+    startTime = time.time()
     collison_path = trimUtils.runSRIM(runFolder,input_data,mass_dict,materials_dict)
+    runTime_sec = time.time() - startTime
+    print(f"[{ion_name}] Run took {runTime_sec:.1f} seconds for {nps} nps, with a rate of {nps/runTime_sec:.3g} nps/sec")
 
     # Move and compress output
     os.replace(collison_path, txt_path)
